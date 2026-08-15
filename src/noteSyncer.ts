@@ -57,6 +57,35 @@ export default class NoteSyncer {
 		return count;
 	}
 
+
+	private sanitizeTitle(raw: string): string {
+		return raw
+			.replace(/<[^>]+>/g, '')
+			.replace(/[\\\/:*?"<>|\n]/g, '')
+			.trim();
+	}
+
+	private truncateUtf8(value: string, maxBytes: number): string {
+		if (Buffer.byteLength(value, 'utf8') <= maxBytes) {
+			return value;
+		}
+
+		// 按 Unicode 码点二分查找，避免从代理对中间截断产生乱码
+		const chars = Array.from(value);
+		let low = 0;
+		let high = chars.length;
+		while (low < high) {
+			const mid = Math.ceil((low + high) / 2);
+			const candidate = chars.slice(0, mid).join('');
+			if (Buffer.byteLength(candidate, 'utf8') <= maxBytes) {
+				low = mid;
+			} else {
+				high = mid - 1;
+			}
+		}
+		return chars.slice(0, low).join('');
+	}
+
 	private clear() {
 		this.notes = [];
 		this.folders = [];
@@ -74,15 +103,16 @@ export default class NoteSyncer {
 					let title = '';
 					if (entry.extraInfo) {
 						const extra = JSON.parse(entry.extraInfo);
-						title = extra.title || '';
+						title = this.sanitizeTitle(extra.title || '');
 					}
 					if (!title) {
-						title = entry.snippet.split('\n')[0] + `_${entry.id}`;
+						// 无标题笔记：取正文首行生成文件名。
+						// 先去掉HTML/非法字符再截断，避免文件名超过系统长度上限。
+						const firstLine = this.sanitizeTitle(entry.snippet.split('\n')[0] || '');
+						title = `${this.truncateUtf8(firstLine || '未命名笔记', 160)}_${entry.id}`;
 					}
-					// 去除标题中的HTML标签
-					title = title.replace(/<[^>]+>/g, '');
-					// 去除标题中的非法字符 \/:*?"<>| 和换行符
-					title = title.replace(/[\\\/:*?"<>|\n]/g, '');
+					// 再截断一次，保证最终标题不会因为超长导致保存失败
+					title = this.truncateUtf8(title, 200);
 
 					const note: Note = {
 						id: entry.id,
@@ -173,7 +203,9 @@ export default class NoteSyncer {
 					continue;
 				}
 
-				const folderName = this.folderDict[note.folderId];
+				// 文件夹可能已被云端删除（folderId 在文件夹列表中不存在），
+				// 这种笔记统一回退到「未分类」目录，避免路径拼接失败。
+				const folderName = this.folderDict[note.folderId] || '未分类';
 				const folderPath = folderName;
 
 				// 删除旧笔记
