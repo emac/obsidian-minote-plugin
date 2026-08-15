@@ -1,29 +1,33 @@
 /**
  * @file 插件配置
- * @author Emac
- * @date 2025-01-05
+ * @author Minote Sync External (forked from Emac Shen's minote-sync)
  */
 import { writable } from 'svelte/store';
 
 import MinotePlugin from 'main';
 import type { SyncInfo } from './models';
 
-interface MinotePluginSettings {
+export interface MinotePluginSettings {
 	noteLocation: string;
 	host: string;
 	cookie: string;
 	isCookieValid: boolean;
 	user: string;
 	lastTimeSynced: SyncInfo[];
+	// 外部浏览器登录
+	browserPath: string;
+	browserProfileDir: string;
 };
 
 const DEFAULT_SETTINGS: MinotePluginSettings = {
 	noteLocation: 'minote',
-	host: "i.mi.com",
+	host: 'i.mi.com',
 	cookie: '',
 	isCookieValid: false,
 	user: '',
 	lastTimeSynced: [],
+	browserPath: '',
+	browserProfileDir: '',
 };
 
 const createSettingsStore = () => {
@@ -84,6 +88,20 @@ const createSettingsStore = () => {
 		});
 	};
 
+	const setBrowserPath = (value: string) => {
+		store.update((state) => {
+			state.browserPath = value;
+			return state;
+		});
+	};
+
+	const setBrowserProfileDir = (value: string) => {
+		store.update((state) => {
+			state.browserProfileDir = value;
+			return state;
+		});
+	};
+
 	const clearLastTimeSynced = () => {
 		store.update((state) => {
 			state.lastTimeSynced = [];
@@ -106,7 +124,9 @@ const createSettingsStore = () => {
 			setHost,
 			clearCookie,
 			setCookie,
-			setUser,			
+			setUser,
+			setBrowserPath,
+			setBrowserProfileDir,
 			clearLastTimeSynced,
 			setLastTimeSynced,
 		}

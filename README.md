@@ -17,15 +17,18 @@ https://github.com/emac/obsidian-minote-plugin/releases
 - 兼容旧版本无标题笔记（根据首行内容和笔记 ID 自动生成标题）
 - 支持强制同步模式，即全量覆盖更新
 - 支持非中国区的小米云服务
+- 支持使用外部浏览器（Chrome/Edge/Chromium）登录，插件通过 CDP 自动抓取 Cookie，不再依赖内置登录窗口
 
 ## 安装方法
 打开 Obsidian 的设置页面，点选左侧`第三方插件`，点击`关闭安全模式`按钮以启用第三方插件，点击社区插件市场的`浏览`按钮，搜索 `minote`，找到 `Minote Sync` 插件，然后安装和启用。也可以直接在 [releases](https://github.com/emac/obsidian-minote-plugin/releases) 页面手动下载最新版本。
 
 ## 设置
 1. 打开 Obsidian 的设置页面，找到 `Minote Sync` 进入到插件设置页面
-2. 点击右侧 `登录` 按钮，在弹出的登录页面扫码登录，登录完成后，会显示个人昵称
-3. 注销登录可以清除插件的 Cookie 信息，注销方法和网页版小米云服务一样，右上角点击头像，点击退出
-4. 设置笔记保存位置，默认保存到 `/minote` 文件夹，可以修改为其他位置
+2. 点击右侧 `登录` 按钮，会自动打开一个外部浏览器窗口（使用独立的浏览器配置目录）
+3. 在外部浏览器中完成小米账号登录，插件会自动抓取 Cookie、显示个人昵称，无需手动复制
+4. Cookie 过期后点击 `刷新Cookie`，如果外部浏览器仍保持登录会自动完成，否则重新登录一次即可
+5. 注销登录会清除插件 Cookie 和外部浏览器的独立登录目录
+6. 设置笔记保存位置，默认保存到 `/minote` 文件夹，可以修改为其他位置
 
 ![](/minote-sync-settings.jpg)
 
@@ -37,7 +40,7 @@ https://github.com/emac/obsidian-minote-plugin/releases
 全量同步：右键点击左侧 Ribbon 上的小米笔记按钮(![](/cloud-download.png))然后选择`强制同步小米笔记`，或者 `command+P(windows ctrl+P)` 调出 Command Pattle 输入 `Minote` 找到`强制同步小米笔记`并点击。
 
 ## 已知问题
-- 一段时间不使用本插件，Cookie 可能会失效，需要到插件设置页面手动刷新Cookie。
+- 一段时间不使用本插件，Cookie 可能会失效，需要到插件设置页面点击刷新Cookie。
 - 偶尔可能会有网络连接问题，重新点击同步即可，已同步的笔记不会再次更新。
 - 本插件采用覆盖式更新，不会自动清理已删除的笔记，如需清理过期笔记，请先删除本地笔记文件夹，然后执行一次全量同步。
 
@@ -77,9 +80,11 @@ Open Obsidian settings, go to `Community plugins` on the left, click the `Turn o
 
 ## Settings
 1. Open Obsidian settings, find `Minote Sync` in the plugin settings
-2. Click the `Login` button and scan the QR code in the popup login page
-3. To logout and clear the plugin's Cookie information, follow the same process as the web version of Xiaomi Cloud Service - click the avatar in the top right corner and select logout
-4. Set note storage location (default is `/minote` folder)
+2. Click the `Login` button and an external browser window (Chrome/Edge) will open automatically
+3. Sign in with your Xiaomi account in the external browser. The plugin automatically captures the Cookie via CDP, no copy-paste required
+4. When the Cookie expires, click `Refresh Cookie`. If the external browser is still signed in, this completes automatically; otherwise sign in once more
+5. Logout clears the plugin Cookie and the dedicated browser profile
+6. Set note storage location (default is `/minote` folder)
 
 ## Usage
 ⚠️ This plugin uses overwrite-based updates. Please don't modify content in synced files.
@@ -89,7 +94,7 @@ Incremental Sync: Click the Xiaomi notes button(![](/cloud-download.png)) in the
 Full Sync: Right-click the Xiaomi notes button(![](/cloud-download.png)) in the left Ribbon and choose the second option, or use `command+P(windows ctrl+P)` to open Command Palette and search for `Minote` and choose the second option.
 
 ## Known Issues
-- Cookie may expire after periods of inactivity, requiring manual refresh in plugin settings
+- Cookie may expire after periods of inactivity, requiring a refresh in plugin settings (automatic when the external browser is still signed in)
 - Occasional network connection issues may occur; simply retry sync (already synced notes won't update again)
 - This plugin uses overwrite-based updates and does not automatically remove deleted notes. To clean up outdated notes, please delete the local notes folder first, then perform a full sync
 

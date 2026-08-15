@@ -1,9 +1,9 @@
 {
 	"id": "minote-sync",
 	"name": "Minote Sync",
-	"version": "0.1.8",
+	"version": "0.1.9",
 	"minAppVersion": "0.15.0",
-	"description": "Sync Minote(小米笔记) into your vault.",
+	"description": "Sync Minote(\u5c0f\u7c73\u7b14\u8bb0) into your vault.",
 	"author": "Emac Shen",
 	"authorUrl": "https://emacoo.cn",
 	"isDesktopOnly": true
