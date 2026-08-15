@@ -1,7 +1,7 @@
 {
 	"name": "obsidian-minote-plugin",
 	"version": "0.1.0",
-	"description": "Obsidian Minote Plugin is a plugin to sync Minote(小米笔记) into your Obsidian Vault.",
+	"description": "Obsidian Minote Plugin is a plugin to sync Minote(\u5c0f\u7c73\u7b14\u8bb0) into your Obsidian Vault.",
 	"main": "main.js",
 	"scripts": {
 		"dev": "node esbuild.config.mjs",
@@ -24,13 +24,12 @@
 		"svelte-check": "^4.1.1",
 		"svelte-preprocess": "^6.0.3",
 		"tslib": "2.4.0",
-		"typescript": "~5.0.0"
+		"typescript": "~5.0.0",
+		"@types/ws": "^8.5.12"
 	},
 	"dependencies": {
 		"@types/lodash.pickby": "^4.6.7",
-		"@types/set-cookie-parser": "^2.4.2",
-		"electron": "^31.3.1",
 		"lodash.pickby": "^4.6.0",
-		"set-cookie-parser": "^2.5.0"
+		"ws": "^8.18.0"
 	}
 }

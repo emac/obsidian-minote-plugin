@@ -48,6 +48,10 @@ export default class NoteSyncer {
 			}, {});
 
 		await this.fetchNotesAndFolders();
+		// 自愈：上次同步产生的重名路径会让多篇笔记互相覆盖。
+		// 发现当前云端仍存在的重名记录时，把它们移出 lastSyncedNotes，
+		// 本次同步会重新落盘并分配唯一路径。
+		this.dropDuplicateLastSyncedNotes();
 		await this.createFolders();
 		const count = await this.syncNotes();
 
@@ -55,6 +59,58 @@ export default class NoteSyncer {
 		settingsStore.actions.setLastTimeSynced(this.thisTimeSynced);
 
 		return count;
+	}
+
+
+
+	private dropDuplicateLastSyncedNotes() {
+		const currentIds = new Set(this.notes.map((note) => note.id));
+		const pathOwners = new Map<string, string>();
+
+		for (const [noteId, info] of Object.entries(this.lastSyncedNotes)) {
+			if (!currentIds.has(noteId) || !info.relativePath) {
+				continue;
+			}
+
+			const key = this.pathKey(info.relativePath);
+			const owner = pathOwners.get(key);
+			if (owner === undefined) {
+				pathOwners.set(key, noteId);
+				continue;
+			}
+
+			// 同一路径被多篇笔记占用：全部重新同步，让 syncNotes 重新分配唯一路径
+			delete this.lastSyncedNotes[owner];
+			delete this.lastSyncedNotes[noteId];
+		}
+	}
+
+	private sanitizeTitle(raw: string): string {
+		return raw
+			.replace(/<[^>]+>/g, '')
+			.replace(/[\\\/:*?"<>|\n]/g, '')
+			.trim();
+	}
+
+	private truncateUtf8(value: string, maxBytes: number): string {
+		if (Buffer.byteLength(value, 'utf8') <= maxBytes) {
+			return value;
+		}
+
+		// 按 Unicode 码点二分查找，避免从代理对中间截断产生乱码
+		const chars = Array.from(value);
+		let low = 0;
+		let high = chars.length;
+		while (low < high) {
+			const mid = Math.ceil((low + high) / 2);
+			const candidate = chars.slice(0, mid).join('');
+			if (Buffer.byteLength(candidate, 'utf8') <= maxBytes) {
+				low = mid;
+			} else {
+				high = mid - 1;
+			}
+		}
+		return chars.slice(0, low).join('');
 	}
 
 	private clear() {
@@ -74,15 +130,16 @@ export default class NoteSyncer {
 					let title = '';
 					if (entry.extraInfo) {
 						const extra = JSON.parse(entry.extraInfo);
-						title = extra.title || '';
+						title = this.sanitizeTitle(extra.title || '');
 					}
 					if (!title) {
-						title = entry.snippet.split('\n')[0] + `_${entry.id}`;
+						// 无标题笔记：取正文首行生成文件名。
+						// 先去掉HTML/非法字符再截断，避免文件名超过系统长度上限。
+						const firstLine = this.sanitizeTitle(entry.snippet.split('\n')[0] || '');
+						title = `${this.truncateUtf8(firstLine || '未命名笔记', 160)}_${entry.id}`;
 					}
-					// 去除标题中的HTML标签
-					title = title.replace(/<[^>]+>/g, '');
-					// 去除标题中的非法字符 \/:*?"<>| 和换行符
-					title = title.replace(/[\\\/:*?"<>|\n]/g, '');
+					// 再截断一次，保证最终标题不会因为超长导致保存失败
+					title = this.truncateUtf8(title, 200);
 
 					const note: Note = {
 						id: entry.id,
@@ -162,23 +219,43 @@ export default class NoteSyncer {
 
 	private async syncNotes() {
 		let syncedCount = 0;
+		const usedPaths = new Set<string>();
+		const skippedPaths = new Set<string>();
 
-		// 记录此次同步信息
-		for (const note of this.notes) {
+		// 先规划：未修改的笔记保留原路径，修改/新增的笔记统一分配不冲突的路径
+		const plans = this.notes.map((note) => {
+			const previous = this.lastSyncedNotes[note.id] ?? null;
+			const skip = !!previous && note.modifyDate <= previous.syncTime;
+			return { note, previous, skip };
+		});
+
+		// 未修改笔记的路径先占位，防止新路径和它们冲突
+		for (const plan of plans) {
+			if (plan.skip && plan.previous?.relativePath) {
+				const key = this.pathKey(plan.previous.relativePath);
+				usedPaths.add(key);
+				skippedPaths.add(key);
+			}
+		}
+
+		for (const plan of plans) {
+			const note = plan.note;
+			const previous = plan.previous;
+
+			if (plan.skip) {
+				this.thisTimeSynced.push(previous as SyncInfo);
+				continue;
+			}
+
 			try {
-				// 如果笔记未修改则跳过
-				if (note.id in this.lastSyncedNotes && note.modifyDate <= this.lastSyncedNotes[note.id].syncTime) {
-					// 添加到已处理笔记列表
-					this.thisTimeSynced.push(this.lastSyncedNotes[note.id]);
-					continue;
-				}
-
-				const folderName = this.folderDict[note.folderId];
+				// 文件夹可能已被云端删除（folderId 在文件夹列表中不存在），
+				// 这种笔记统一回退到「未分类」目录，避免路径拼接失败。
+				const folderName = this.folderDict[note.folderId] || '未分类';
 				const folderPath = folderName;
 
-				// 删除旧笔记
-				if (note.id in this.lastSyncedNotes) {
-					await this.fileManager.deleteFile(this.lastSyncedNotes[note.id].relativePath);
+				// 删除旧笔记。若该路径已由其他未修改笔记占用则保留，避免误删。
+				if (previous?.relativePath && !skippedPaths.has(this.pathKey(previous.relativePath))) {
+					await this.fileManager.deleteFile(previous.relativePath);
 				}
 
 				// 获取笔记内容
@@ -238,8 +315,8 @@ export default class NoteSyncer {
 				// 规则5: 移除<new-format/>标签
 				content = content.replace(/<new-format\/>/g, '');
 
-				// 保存转换后的内容
-				const notePath = path.join(folderPath, `${note.title}.md`);
+				// 保存转换后的内容（重名时自动追加笔记ID）
+				const notePath = this.getUniqueNotePath(folderPath, note.title, note.id, usedPaths);
 				await this.fileManager.saveFile(notePath, content, note.createDate, note.modifyDate);
 
 				syncedCount++;
@@ -258,6 +335,32 @@ export default class NoteSyncer {
 		}
 
 		return syncedCount
+	}
+
+	private getUniqueNotePath(folderPath: string, title: string, noteId: string, usedPaths: Set<string>): string {
+		const stem = title || '未命名笔记';
+		let candidate = path.join(folderPath, `${stem}.md`);
+		if (!usedPaths.has(this.pathKey(candidate))) {
+			usedPaths.add(this.pathKey(candidate));
+			return candidate;
+		}
+
+		// 重名时追加笔记 ID，仍冲突则继续追加序号
+		candidate = path.join(folderPath, `${stem}_${noteId}.md`);
+		let index = 2;
+		while (usedPaths.has(this.pathKey(candidate))) {
+			candidate = path.join(folderPath, `${stem}_${noteId}_${index}.md`);
+			index++;
+		}
+		usedPaths.add(this.pathKey(candidate));
+		return candidate;
+	}
+
+	private pathKey(filePath: string): string {
+		return filePath
+			.replace(/\\/g, '/')
+			.normalize('NFC')
+			.toLowerCase();
 	}
 
 	private async downloadImage(fileId: string, imgPath: string) {
