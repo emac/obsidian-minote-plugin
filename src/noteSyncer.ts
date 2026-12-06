@@ -11,6 +11,10 @@ import MinoteApi from './minoteApi';
 import path from 'path';
 import type { Note, Folder, SyncInfo, ImageInfo } from './models';
 
+// 标题与文件名长度上限，避免超出文件系统路径长度限制导致读写失败
+const MAX_TITLE_LENGTH = 80;
+const MAX_FILENAME_LENGTH = 200;
+
 export default class NoteSyncer {
 	private fileManager: FileManager;
 	private minoteApi: MinoteApi;
@@ -81,8 +85,13 @@ export default class NoteSyncer {
 					}
 					// 去除标题中的HTML标签
 					title = title.replace(/<[^>]+>/g, '');
-					// 去除标题中的非法字符 \/:*?"<>| 和换行符
-					title = title.replace(/[\\\/:*?"<>|\n]/g, '');
+					// 去除标题中的非法字符 \/:*?"<>| 以及 \r\n\t 等控制字符
+					// \r（回车）若残留，会生成含非法字符的文件路径，导致读取文件字符串异常
+					title = title.replace(/[\\/:*?"<>|\r\n\t]/g, '');
+					// 截断过长标题，避免文件名超过文件系统长度限制
+					if (title.length > MAX_TITLE_LENGTH) {
+						title = title.substring(0, MAX_TITLE_LENGTH);
+					}
 
 					const note: Note = {
 						id: entry.id,
@@ -173,12 +182,20 @@ export default class NoteSyncer {
 					continue;
 				}
 
-				const folderName = this.folderDict[note.folderId];
+				// 文件夹不存在时回退到「未分类」，避免生成 undefined 路径
+				let folderName = this.folderDict[note.folderId];
+				if (!folderName) {
+					console.warn(`Folder ${note.folderId} not found for note ${note.id}, using "未分类"`);
+					folderName = '未分类';
+				}
 				const folderPath = folderName;
 
-				// 删除旧笔记
+				// 删除旧笔记（仅在路径有效时）
 				if (note.id in this.lastSyncedNotes) {
-					await this.fileManager.deleteFile(this.lastSyncedNotes[note.id].relativePath);
+					const oldPath = this.lastSyncedNotes[note.id].relativePath;
+					if (oldPath) {
+						await this.fileManager.deleteFile(oldPath);
+					}
 				}
 
 				// 获取笔记内容
@@ -238,8 +255,27 @@ export default class NoteSyncer {
 				// 规则5: 移除<new-format/>标签
 				content = content.replace(/<new-format\/>/g, '');
 
+				// 标题兜底与清理：空标题使用默认名，过滤非法字符与首尾空白
+				let title = note.title || `笔记_${note.id}`;
+				title = title.replace(/[\\/:*?"<>|\r\n\t]/g, '').trim();
+				if (!title) {
+					title = `笔记_${note.id}`;
+				}
+				if (title.length > MAX_TITLE_LENGTH) {
+					title = title.substring(0, MAX_TITLE_LENGTH);
+				}
+
+				// 文件名附加 ID 保证唯一，并限制总长度
+				let filename = `${title}_${note.id}.md`;
+				if (filename.length > MAX_FILENAME_LENGTH) {
+					const maxTitleLen = MAX_FILENAME_LENGTH - note.id.length - 4; // "_" + ".md"
+					filename = maxTitleLen > 0
+						? `${title.substring(0, maxTitleLen)}_${note.id}.md`
+						: `${note.id}.md`;
+				}
+
 				// 保存转换后的内容
-				const notePath = path.join(folderPath, `${note.title}.md`);
+				const notePath = path.join(folderPath, filename);
 				await this.fileManager.saveFile(notePath, content, note.createDate, note.modifyDate);
 
 				syncedCount++;
@@ -247,7 +283,7 @@ export default class NoteSyncer {
 				this.thisTimeSynced.push({
 					id: note.id,
 					type: 'note',
-					name: note.title,
+					name: title,
 					relativePath: notePath,
 					syncTime: note.modifyDate
 				});
