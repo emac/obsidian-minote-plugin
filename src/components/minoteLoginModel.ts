@@ -4,25 +4,29 @@
  * @date 2025-01-05
  */
 const { remote } = require('electron');
+import type { BrowserWindow, WebContents } from 'electron';
 import { get } from 'svelte/store';
 
 import { settingsStore } from '../settings';
-import { MinoteSettingTab } from '../settingTab';
+import type { MinoteSettingTab } from '../settingTab';
+import { installPopupHandler } from './windowPopupHandler';
 
 export default class MinoteLoginModel {
-	private modal: any;
-	private settingTab: MinoteSettingTab;
+	private modal: BrowserWindow;
 	private profileRetrieved: boolean = false;
 
 	constructor(settingTab: MinoteSettingTab) {
-		this.settingTab = settingTab;
-
 		const { BrowserWindow: RemoteBrowserWindow } = remote;
 		this.modal = new RemoteBrowserWindow({
 			parent: remote.getCurrentWindow(),
 			width: 960,
 			height: 540,
-			show: false
+			show: false,
+			webPreferences: {
+				nodeIntegration: false,
+				contextIsolation: true,
+				sandbox: true
+			}
 		});
 
 		this.modal.once('ready-to-show', () => {
@@ -30,8 +34,13 @@ export default class MinoteLoginModel {
 			this.modal.show();
 		});
 
-		const webContents = this.modal.webContents;
+		const webContents: WebContents = this.modal.webContents;
 		const session = webContents.session;
+		installPopupHandler(this.modal, ['https://account.xiaomi.com', `https://${get(settingsStore).host}`], (popup) => {
+			if (!popup.isDestroyed()) {
+				this.listenOnProfileResponse(popup);
+			}
+		});
 
 		const loginFilter = {
 			urls: ['https://account.xiaomi.com/fe/service/account?cUserId=*', `https://${get(settingsStore).host}/status/lite/profile?ts=*`]
@@ -47,6 +56,9 @@ export default class MinoteLoginModel {
 					const startTime = Date.now();
 					while (!this.profileRetrieved && Date.now() - startTime < 3000) {
 						await new Promise(resolve => setTimeout(resolve, 1000));
+					}
+					if (this.modal.isDestroyed()) {
+						return;
 					}
 					settingTab.display();
 					this.modal.close();

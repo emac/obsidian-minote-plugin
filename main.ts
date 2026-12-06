@@ -83,6 +83,14 @@ export default class MinotePlugin extends Plugin {
 		this.addSettingTab(new MinoteSettingTab(this.app, this));
 	}
 
+	async resetSettings(): Promise<boolean> {
+		if (this.syncing) {
+			return false;
+		}
+		await settingsStore.actions.reset();
+		return true;
+	}
+
 	async startSync(force = false) {
 		if (this.syncing) {
 			new Notice('正在同步小米笔记，请勿重复点击');

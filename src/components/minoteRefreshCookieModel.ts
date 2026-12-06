@@ -4,24 +4,29 @@
  * @date 2025-01-18
  */
 const { remote } = require('electron');
+import type { BrowserWindow } from 'electron';
 import { get } from 'svelte/store';
 
 import { settingsStore } from '../settings';
-import { MinoteSettingTab } from '../settingTab';
+import type { MinoteSettingTab } from '../settingTab';
+import { installPopupHandler } from './windowPopupHandler';
 
 export default class MinoteRefreshCookieModel {
-	private modal: any;
-	private settingTab: MinoteSettingTab;
+	private readonly modal: BrowserWindow;
+	private readonly cloudOrigin = `https://${get(settingsStore).host}`;
 
 	constructor(settingTab: MinoteSettingTab) {
-		this.settingTab = settingTab;
-
 		const { BrowserWindow: RemoteBrowserWindow } = remote;
 		this.modal = new RemoteBrowserWindow({
 			parent: remote.getCurrentWindow(),
 			width: 960,
 			height: 540,
-			show: false
+			show: false,
+			webPreferences: {
+				nodeIntegration: false,
+				contextIsolation: true,
+				sandbox: true
+			}
 		});
 
 		this.modal.once('ready-to-show', () => {
@@ -29,17 +34,19 @@ export default class MinoteRefreshCookieModel {
 			this.modal.show();
 		});
 
-		const webContents = this.modal.webContents;
-		const session = webContents.session;
+		installPopupHandler(this.modal, ['https://account.xiaomi.com', this.cloudOrigin]);
 
 		const cookieFilter = {
-			urls: [`https://${get(settingsStore).host}/status/lite/profile?ts=*`]
+			urls: [`${this.cloudOrigin}/status/lite/profile?ts=*`]
 		};
-		session.webRequest.onSendHeaders(cookieFilter, (details: any) => {
+		this.modal.webContents.session.webRequest.onSendHeaders(cookieFilter, (details) => {
+			if (this.modal.isDestroyed()) {
+				return;
+			}
 			const cookie = details.requestHeaders['Cookie'];
 			if (cookie) {
 				settingsStore.actions.setCookie(cookie);
-				this.settingTab.display();
+				settingTab.display();
 				this.modal.close();
 			} else {
 				this.modal.reload();
@@ -48,7 +55,7 @@ export default class MinoteRefreshCookieModel {
 	}
 
 	async doRefreshCookie() {
-		await this.modal.loadURL(`https://${get(settingsStore).host}`);
+		await this.modal.loadURL(this.cloudOrigin);
 	}
 
 	onClose() {

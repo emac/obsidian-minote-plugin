@@ -27,24 +27,35 @@ const DEFAULT_SETTINGS: MinotePluginSettings = {
 };
 
 const createSettingsStore = () => {
-	const store = writable(DEFAULT_SETTINGS as MinotePluginSettings);
+	const defaults = (): MinotePluginSettings => ({ ...DEFAULT_SETTINGS, lastTimeSynced: [] });
+	const store = writable(defaults());
 
 	let _plugin!: MinotePlugin;
+	let pendingSave = Promise.resolve();
 
 	const initialize = async (plugin: MinotePlugin): Promise<void> => {
 		_plugin = plugin;
 
-		const data = Object.assign({}, DEFAULT_SETTINGS, await plugin.loadData());
+		const data = Object.assign(defaults(), await plugin.loadData());
 		const settings: MinotePluginSettings = { ...data };
 		store.set(settings);
 	};
 
-	store.subscribe(async (settings) => {
+	store.subscribe((settings) => {
 		if (_plugin) {
 			const data = { ...settings };
-			await _plugin.saveData(data);
+			const plugin = _plugin;
+			pendingSave = pendingSave.catch(() => {}).then(() => plugin.saveData(data));
+			void pendingSave.catch((error) => {
+				console.error('[minote plugin] failed to save settings', error);
+			});
 		}
 	});
+
+	const reset = () => {
+		store.set(defaults());
+		return pendingSave;
+	};
 
 	const setNoteLocationFolder = (value: string) => {
 		store.update((state) => {
@@ -102,6 +113,7 @@ const createSettingsStore = () => {
 		subscribe: store.subscribe,
 		initialize,
 		actions: {
+			reset,
 			setNoteLocationFolder,
 			setHost,
 			clearCookie,

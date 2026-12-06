@@ -22,7 +22,7 @@ export class MinoteSettingTab extends PluginSettingTab {
 		this.plugin = plugin;
 	}
 
-	display(): void {
+	display(advancedOpen = false): void {
 		const { containerEl } = this;
 		containerEl.empty();
 
@@ -36,7 +36,7 @@ export class MinoteSettingTab extends PluginSettingTab {
 		}
 
 		this.notebookFolder();
-		this.advancedSettings();
+		this.advancedSettings(advancedOpen);
 	}
 
 	private showLogin(): void {
@@ -116,9 +116,10 @@ export class MinoteSettingTab extends PluginSettingTab {
 			});
 	}
 
-	private advancedSettings(): void {
+	private advancedSettings(open: boolean): void {
 		this.containerEl.createEl("hr");
 		const advancedSettings = this.containerEl.createEl("details");
+		advancedSettings.open = open;
 		advancedSettings.createEl("summary", {
 		  text: ("高级设置")
 		});
@@ -154,6 +155,27 @@ export class MinoteSettingTab extends PluginSettingTab {
 								console.error('[minote plugin] failed to copy settings to clipboard', error);
 							}
 						);
+					});
+			})
+			.addButton((button) => {
+				button
+					.setButtonText('重置Settings')
+					.setWarning()
+					.onClick(async () => {
+						button.setDisabled(true);
+						try {
+							if (!(await this.plugin.resetSettings())) {
+								button.setDisabled(false);
+								new Notice('正在同步小米笔记，请在同步完成后重置设置。');
+								return;
+							}
+							new Notice('Settings已恢复默认值！');
+						} catch {
+							new Notice('Settings已在内存中重置，但保存失败。');
+						}
+						if (advancedSettings.isConnected) {
+							this.display(true);
+						}
 					});
 			});
 	}
