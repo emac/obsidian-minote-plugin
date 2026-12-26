@@ -5,25 +5,34 @@
  */
 import { writable } from 'svelte/store';
 
-import MinotePlugin from 'main';
+import type MinotePlugin from 'main';
 import type { SyncInfo } from './models';
+import type { LocaleSetting } from './i18n';
 
-interface MinotePluginSettings {
+export interface MinotePluginSettings {
+	language: LocaleSetting;
 	noteLocation: string;
 	host: string;
 	cookie: string;
 	isCookieValid: boolean;
 	user: string;
 	lastTimeSynced: SyncInfo[];
-};
+	deleteRemovedNotes: boolean;
+	skipEncryptedTrash: boolean;
+	defaultFolderName: string;
+}
 
 const DEFAULT_SETTINGS: MinotePluginSettings = {
+	language: 'auto',
 	noteLocation: 'minote',
 	host: "i.mi.com",
 	cookie: '',
 	isCookieValid: false,
 	user: '',
 	lastTimeSynced: [],
+	deleteRemovedNotes: false,
+	skipEncryptedTrash: true,
+	defaultFolderName: '未分类',
 };
 
 const createSettingsStore = () => {
@@ -109,20 +118,52 @@ const createSettingsStore = () => {
 		});
 	};
 
+	const setDeleteRemovedNotes = (value: boolean) => {
+		store.update((state) => {
+			state.deleteRemovedNotes = value;
+			return state;
+		});
+	};
+
+	const setSkipEncryptedTrash = (value: boolean) => {
+		store.update((state) => {
+			state.skipEncryptedTrash = value;
+			return state;
+		});
+	};
+
+	const setLanguage = (value: LocaleSetting) => {
+		store.update((state) => {
+			state.language = value;
+			return state;
+		});
+	};
+
+	const setDefaultFolderName = (value: string) => {
+		store.update((state) => {
+			state.defaultFolderName = value;
+			return state;
+		});
+	};
+
 	return {
 		subscribe: store.subscribe,
 		initialize,
 		actions: {
 			reset,
+			setLanguage,
 			setNoteLocationFolder,
 			setHost,
 			clearCookie,
 			setCookie,
-			setUser,			
+			setUser,
 			clearLastTimeSynced,
 			setLastTimeSynced,
+			setDeleteRemovedNotes,
+			setSkipEncryptedTrash,
+			setDefaultFolderName,
 		}
-	}
+	};
 };
 
 export const settingsStore = createSettingsStore()

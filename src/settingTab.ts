@@ -3,12 +3,12 @@
  * @author Emac
  * @date 2025-01-05
  */
-import { PluginSettingTab, Setting, Notice, Platform } from 'obsidian';
+import { PluginSettingTab, Setting, Notice, Platform, TFolder } from 'obsidian';
 import type { App } from 'obsidian';
 import { get } from 'svelte/store';
-import pickBy from 'lodash.pickby';
 
-import MinotePlugin from 'main';
+import type MinotePlugin from 'main';
+import { LANGUAGE_OPTIONS, t, type LocaleSetting } from './i18n';
 import { settingsStore } from './settings';
 import MinoteLoginModel from './components/minoteLoginModel';
 import MinoteLogoutModel from './components/minoteLogoutModel';
@@ -26,6 +26,8 @@ export class MinoteSettingTab extends PluginSettingTab {
 		const { containerEl } = this;
 		containerEl.empty();
 
+		this.languageSetting(advancedOpen);
+
 		const isCookieValid = get(settingsStore).isCookieValid;
 		if (Platform.isDesktopApp) {
 			if (isCookieValid) {
@@ -35,22 +37,39 @@ export class MinoteSettingTab extends PluginSettingTab {
 			}
 		}
 
+		this.cloudHost();
 		this.notebookFolder();
+		this.syncOptions();
 		this.advancedSettings(advancedOpen);
 	}
 
-	private showLogin(): void {
-		document.createRange().createContextualFragment;
-		const desc = document.createRange().createContextualFragment(
-			`点击登录按钮，在弹出页面【扫码登录】`
-		);
-
+	private languageSetting(advancedOpen: boolean): void {
 		new Setting(this.containerEl)
-			.setName('登录小米云服务')
-			.setDesc(desc)
+			.setName(t('settingLanguageName'))
+			.setDesc(t('settingLanguageDesc'))
+			.addDropdown((dropdown) => {
+				LANGUAGE_OPTIONS.forEach((opt) => {
+					const label = opt.code === 'auto' ? t('languageAuto') : opt.label;
+					dropdown.addOption(opt.code, label);
+				});
+
+				return dropdown
+					.setValue(get(settingsStore).language || 'auto')
+					.onChange((value) => {
+						settingsStore.actions.setLanguage(value as LocaleSetting);
+						this.plugin.refreshUiLocale();
+						this.display(advancedOpen);
+					});
+			});
+	}
+
+	private showLogin(): void {
+		new Setting(this.containerEl)
+			.setName(t('settingLoginName'))
+			.setDesc(t('settingLoginDesc'))
 			.addButton((button) => {
 				return button
-					.setButtonText('登录')
+					.setButtonText(t('btnLogin'))
 					.setCta()
 					.onClick(async () => {
 						button.setDisabled(true);
@@ -62,18 +81,18 @@ export class MinoteSettingTab extends PluginSettingTab {
 	}
 
 	private showLogout(): void {
-		document.createRange().createContextualFragment;
-		const desc = document.createRange().createContextualFragment(
-			`1. 刷新Cookie：点击【刷新Cookie】按钮，在弹出页面点击【使用小米账号登录】<br>
-             2. 注销：点击【注销】按钮，在弹出页面右上角点击头像，下拉菜单选择【退出】`
-		);
+		const desc = createFragment((frag) => {
+			frag.appendText(t('settingLoggedInDesc1'));
+			frag.createEl('br');
+			frag.appendText(t('settingLoggedInDesc2'));
+		});
 
 		new Setting(this.containerEl)
-			.setName(`小米云服务已登录，用户名：  ${get(settingsStore).user}`)
+			.setName(t('settingLoggedInName', { user: get(settingsStore).user || t('defaultUserLabel') }))
 			.setDesc(desc)
 			.addButton((button) => {
 				return button
-					.setButtonText('刷新Cookie')
+					.setButtonText(t('btnRefreshCookie'))
 					.setCta()
 					.onClick(async () => {
 						button.setDisabled(true);
@@ -84,7 +103,7 @@ export class MinoteSettingTab extends PluginSettingTab {
 			})
 			.addButton((button) => {
 				return button
-					.setButtonText('注销')
+					.setButtonText(t('btnLogout'))
 					.setCta()
 					.onClick(async () => {
 						button.setDisabled(true);
@@ -92,66 +111,153 @@ export class MinoteSettingTab extends PluginSettingTab {
 						await logoutModel.doLogout();
 						this.display();
 					});
-			})
-	}
-
-	private notebookFolder(): void {
-		new Setting(this.containerEl)
-			.setName('笔记保存位置')
-			.setDesc('请选择Obsidian Vault中小米笔记存放的位置')
-			.addDropdown((dropdown) => {
-				const files = (this.app.vault.adapter as any).files;
-				const folders = pickBy(files, (val: any) => {
-					return val.type === 'folder';
-				});
-				Object.keys(folders).forEach((val) => {
-					dropdown.addOption(val, val);
-				});
-
-				return dropdown
-					.setValue(get(settingsStore).noteLocation)
-					.onChange(async (value) => {
-						settingsStore.actions.setNoteLocationFolder(value);
-					});
 			});
 	}
 
-	private advancedSettings(open: boolean): void {
-		this.containerEl.createEl("hr");
-		const advancedSettings = this.containerEl.createEl("details");
-		advancedSettings.open = open;
-		advancedSettings.createEl("summary", {
-		  text: ("高级设置")
-		});
-
-		new Setting(advancedSettings)
-			.setName('小米云服务域名')
+	private cloudHost(): void {
+		new Setting(this.containerEl)
+			.setName(t('settingHostName'))
+			.setDesc(t('settingHostDesc'))
 			.addDropdown((dropdown) => {
-				const hosts = ['i.mi.com', 'eu.i.mi.com', 'us.i.mi.com', 'in.i.mi.com'];
+				const hosts = ['i.mi.com', 'us.i.mi.com', 'eu.i.mi.com', 'in.i.mi.com'];
+				const currentHost = get(settingsStore).host;
+				if (currentHost && hosts.indexOf(currentHost) === -1) {
+					dropdown.addOption(currentHost, currentHost);
+				}
 				hosts.forEach((val) => {
 					dropdown.addOption(val, val);
 				});
 
 				return dropdown
-					.setValue(get(settingsStore).host)
-					.onChange(async (value) => {
+					.setValue(currentHost)
+					.onChange((value) => {
 						settingsStore.actions.setHost(value);
 					});
 			});
+	}
+
+	private notebookFolder(): void {
+		new Setting(this.containerEl)
+			.setName(t('settingFolderName'))
+			.setDesc(t('settingFolderDesc'))
+			.addDropdown((dropdown) => {
+				const folderPaths = this.app.vault
+					.getAllLoadedFiles()
+					.filter((file): file is TFolder => file instanceof TFolder)
+					.map((folder) => folder.path)
+					.filter((folderPath) => folderPath && folderPath !== '/')
+					.sort((a, b) => a.localeCompare(b));
+
+				const currentValue = get(settingsStore).noteLocation;
+				if (currentValue && folderPaths.indexOf(currentValue) === -1) {
+					dropdown.addOption(currentValue, currentValue);
+				}
+
+				folderPaths.forEach((folderPath) => {
+					dropdown.addOption(folderPath, folderPath);
+				});
+
+				return dropdown
+					.setValue(currentValue)
+					.onChange((value) => {
+						settingsStore.actions.setNoteLocationFolder(value);
+					});
+			});
+	}
+
+	private syncOptions(): void {
+		new Setting(this.containerEl)
+			.setName(t('settingDeleteRemovedName'))
+			.setDesc(t('settingDeleteRemovedDesc'))
+			.addToggle((toggle) =>
+				toggle
+					.setValue(get(settingsStore).deleteRemovedNotes)
+					.onChange((value) => {
+						settingsStore.actions.setDeleteRemovedNotes(value);
+					})
+			);
+
+		new Setting(this.containerEl)
+			.setName(t('settingSkipEncryptedName'))
+			.setDesc(t('settingSkipEncryptedDesc'))
+			.addToggle((toggle) =>
+				toggle
+					.setValue(get(settingsStore).skipEncryptedTrash)
+					.onChange((value) => {
+						settingsStore.actions.setSkipEncryptedTrash(value);
+					})
+			);
+
+		new Setting(this.containerEl)
+			.setName(t('settingDefaultFolderName'))
+			.setDesc(t('settingDefaultFolderDesc'))
+			.addText((text) =>
+				text
+					.setPlaceholder(t('settingDefaultFolderPlaceholder'))
+					.setValue(get(settingsStore).defaultFolderName)
+					.onChange((value) => {
+						settingsStore.actions.setDefaultFolderName(value);
+					})
+			);
+	}
+
+	private advancedSettings(open: boolean): void {
+		this.containerEl.createEl('hr');
+		const advancedSettings = this.containerEl.createEl('details');
+		advancedSettings.open = open;
+		advancedSettings.createEl('summary', {
+			text: t('advancedSettingsSummary')
+		});
+
+		let manualCookieValue = '';
+		new Setting(advancedSettings)
+			.setName(t('settingManualCookieName'))
+			.setDesc(t('settingManualCookieDesc'))
+			.addText((text) => {
+				text.inputEl.type = 'password';
+				text.setPlaceholder(t('settingManualCookiePlaceholder'))
+					.onChange((value) => {
+						manualCookieValue = value;
+					});
+				return text;
+			})
+			.addButton((button) =>
+				button
+					.setButtonText(t('btnSaveCookie'))
+					.setCta()
+					.onClick(() => {
+						const cleaned = manualCookieValue.replace(/[\r\n]+/g, ' ').trim();
+						if (!cleaned || cleaned.indexOf('serviceToken=') === -1) {
+							new Notice(t('noticeInvalidCookie'));
+							return;
+						}
+						settingsStore.actions.setCookie(cleaned);
+						if (!get(settingsStore).user) {
+							settingsStore.actions.setUser(t('defaultUserLabel'));
+						}
+						new Notice(t('noticeCookieSaved'));
+						this.display(true);
+					})
+			);
 
 		new Setting(advancedSettings)
-			.setName('本地调试')
+			.setName(t('settingDebugName'))
 			.addButton((button) => {
 				return button
-					.setButtonText('拷贝Settings')
+					.setButtonText(t('btnCopySettings'))
 					.setCta()
 					.onClick(async () => {
-						navigator.clipboard.writeText(JSON.stringify(get(settingsStore))).then(
+						const current = get(settingsStore);
+						const redacted = {
+							...current,
+							cookie: current.cookie ? '[REDACTED]' : '',
+						};
+						navigator.clipboard.writeText(JSON.stringify(redacted, null, 2)).then(
 							function () {
-								new Notice('拷贝Settings到剪切板成功！');
+								new Notice(t('noticeCopySettingsOk'));
 							},
 							function (error) {
-								new Notice('拷贝Settings到剪切板失败！');
+								new Notice(t('noticeCopySettingsFail'));
 								console.error('[minote plugin] failed to copy settings to clipboard', error);
 							}
 						);
@@ -159,19 +265,19 @@ export class MinoteSettingTab extends PluginSettingTab {
 			})
 			.addButton((button) => {
 				button
-					.setButtonText('重置Settings')
+					.setButtonText(t('btnResetSettings'))
 					.setWarning()
 					.onClick(async () => {
 						button.setDisabled(true);
 						try {
 							if (!(await this.plugin.resetSettings())) {
 								button.setDisabled(false);
-								new Notice('正在同步小米笔记，请在同步完成后重置设置。');
+								new Notice(t('noticeResetWhileSyncing'));
 								return;
 							}
-							new Notice('Settings已恢复默认值！');
+							new Notice(t('noticeResetOk'));
 						} catch {
-							new Notice('Settings已在内存中重置，但保存失败。');
+							new Notice(t('noticeResetSaveFail'));
 						}
 						if (advancedSettings.isConnected) {
 							this.display(true);

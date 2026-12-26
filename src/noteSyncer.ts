@@ -5,11 +5,12 @@
  */
 import { get } from 'svelte/store';
 
+import { t } from './i18n';
 import { settingsStore } from './settings';
 import FileManager from './fileManager';
 import MinoteApi from './minoteApi';
 import path from 'path';
-import type { Note, Folder, SyncInfo, ImageInfo } from './models';
+import type { Note, Folder, SyncInfo, ImageInfo, SyncResult } from './models';
 
 export default class NoteSyncer {
 	private fileManager: FileManager;
@@ -20,41 +21,56 @@ export default class NoteSyncer {
 	private thisTimeSynced: SyncInfo[] = [];
 	private lastSyncedFolders: Record<string, SyncInfo> = {};
 	private lastSyncedNotes: Record<string, SyncInfo> = {};
+	private skippedEncryptedNoteIds: Set<string> = new Set();
 
 	constructor(fileManager: FileManager, minoteApi: MinoteApi) {
 		this.fileManager = fileManager;
 		this.minoteApi = minoteApi;
 	}
 
-	public async sync(force = false) {
+	private isEncryptedTrashText(text?: string | null): boolean {
+		if (!text) {
+			return false;
+		}
+		const cleaned = text
+			.replace(/<new-format\/>/g, '')
+			.replace(/<[^>]+>/g, '')
+			.trim();
+		return cleaned.startsWith('ARESEx');
+	}
+
+	private getDefaultFolderName(): string {
+		const raw = get(settingsStore).defaultFolderName || '';
+		const sanitized = raw.replace(/[\\\/:*?"<>|\n\r]/g, '').trim();
+		return sanitized || '未分类';
+	}
+
+	public async sync(force = false): Promise<SyncResult> {
 		this.clear();
 
-		if (force) {
-			settingsStore.actions.clearLastTimeSynced();
-		}
-
-		// 加载上次同步信息
-		this.lastSyncedFolders= get(settingsStore).lastTimeSynced
-			.filter(note => note.type === 'folder')
-			.reduce((acc: Record<string, SyncInfo>, note: SyncInfo) => {
-				acc[note.id] = note;
+		// Carica lo snapshot precedente prima del fetch per preservare il tracking su force-sync o errori
+		const previousSynced = get(settingsStore).lastTimeSynced;
+		this.lastSyncedFolders = previousSynced
+			.filter(item => item.type === 'folder')
+			.reduce((acc: Record<string, SyncInfo>, item: SyncInfo) => {
+				acc[item.id] = { ...item };
 				return acc;
 			}, {});
-		this.lastSyncedNotes = get(settingsStore).lastTimeSynced
-			.filter(note => note.type === 'note')
-			.reduce((acc: Record<string, SyncInfo>, note: SyncInfo) => {
-				acc[note.id] = note;
+		this.lastSyncedNotes = previousSynced
+			.filter(item => item.type === 'note')
+			.reduce((acc: Record<string, SyncInfo>, item: SyncInfo) => {
+				acc[item.id] = { ...item };
 				return acc;
 			}, {});
 
 		await this.fetchNotesAndFolders();
 		await this.createFolders();
-		const count = await this.syncNotes();
+		const result = await this.syncNotes(force);
 
-		// 更新上次同步信息
+		// Aggiorna lo snapshot di sincronizzazione
 		settingsStore.actions.setLastTimeSynced(this.thisTimeSynced);
 
-		return count;
+		return result;
 	}
 
 	private clear() {
@@ -62,27 +78,42 @@ export default class NoteSyncer {
 		this.folders = [];
 		this.folderDict = {};
 		this.thisTimeSynced = [];
+		this.skippedEncryptedNoteIds.clear();
 	}
 
 	private async fetchNotesAndFolders() {
-		// 获取第一页
+		const skipEncryptedTrash = get(settingsStore).skipEncryptedTrash;
+		// Prima pagina
 		let page = await this.minoteApi.fetchPage();
 		while (true) {
+			if (!page || !page.data || !Array.isArray(page.data.entries)) {
+				throw new Error(t('errInvalidCloudResponse'));
+			}
+
 			for (const entry of page.data.entries) {
 				if (entry.type === 'note') {
-					// 解析笔记
 					let title = '';
 					if (entry.extraInfo) {
-						const extra = JSON.parse(entry.extraInfo);
-						title = extra.title || '';
+						try {
+							const extra = JSON.parse(entry.extraInfo);
+							title = extra.title || '';
+						} catch {
+							title = '';
+						}
 					}
 					if (!title) {
-						title = entry.snippet.split('\n')[0] + `_${entry.id}`;
+						const snippet = typeof entry.snippet === 'string' ? entry.snippet : '';
+						title = snippet.split('\n')[0] + `_${entry.id}`;
 					}
-					// 去除标题中的HTML标签
+					// Rimuove tag HTML dal titolo
 					title = title.replace(/<[^>]+>/g, '');
-					// 去除标题中的非法字符 \/:*?"<>| 和换行符
-					title = title.replace(/[\\\/:*?"<>|\n]/g, '');
+					// Rimuove caratteri illegali \/:*?"<>| e interruzioni di riga
+					title = title.replace(/[\\\/:*?"<>|\n\r]/g, '');
+
+					if (skipEncryptedTrash && (this.isEncryptedTrashText(entry.snippet) || this.isEncryptedTrashText(title))) {
+						this.skippedEncryptedNoteIds.add(entry.id);
+						continue;
+					}
 
 					const note: Note = {
 						id: entry.id,
@@ -95,61 +126,64 @@ export default class NoteSyncer {
 				}
 			}
 
-			for (const entry of page.data.folders) {
-				if (entry.type === 'folder') {
-					// 解析文件夹
-					const folder: Folder = {
-						id: entry.id.toString(),
-						name: entry.subject,
-						createDate: entry.createDate,
-					};
-					this.folders.push(folder);
+			if (Array.isArray(page.data.folders)) {
+				for (const entry of page.data.folders) {
+					if (entry.type === 'folder') {
+						const folderName = String(entry.subject || '').replace(/[\\\/:*?"<>|\n\r]/g, '').trim();
+						if (!folderName) {
+							continue;
+						}
+						const folder: Folder = {
+							id: entry.id.toString(),
+							name: folderName,
+							createDate: entry.createDate,
+						};
+						this.folders.push(folder);
+					}
 				}
 			}
 
-			// 检查是否需要获取下一页
 			if (page.data.lastPage) {
 				break;
 			}
 
-			// 获取下一页
+			// Pagina successiva
 			page = await this.minoteApi.fetchPage(page.data.syncTag);
 		}
 	}
 
 	private async createFolders() {
-		// 添加默认文件夹
-		this.folders.push({ id: '0', name: '未分类', createDate: Date.now() });
+		// Cartella predefinita personalizzabile (sostituisce "未分类")
+		this.folders.push({ id: '0', name: this.getDefaultFolderName(), createDate: Date.now() });
 
 		for (const folder of this.folders) {
-			// 更新文件夹字典
 			this.folderDict[folder.id] = folder.name;
 
-			// 如果上次曾同步过
 			if (folder.id in this.lastSyncedFolders) {
 				const oldFolderName = this.lastSyncedFolders[folder.id].name;
 				if (folder.name !== oldFolderName) {
-					// 重命名文件夹
 					await this.fileManager.renameFolder(oldFolderName, folder.name);
 					this.lastSyncedFolders[folder.id].name = folder.name;
-					// 更新笔记路径
-					for (const note of Object.values(this.lastSyncedNotes)) {
-						if (note.relativePath && note.relativePath.startsWith(oldFolderName + path.sep)) {
-							note.relativePath = note.relativePath.replace(oldFolderName, folder.name);
+					// Aggiorna i percorsi delle note già tracciate
+					for (const noteId of Object.keys(this.lastSyncedNotes)) {
+						const note = this.lastSyncedNotes[noteId];
+						if (
+							note.relativePath &&
+							(note.relativePath.startsWith(oldFolderName + path.sep) ||
+								note.relativePath.startsWith(oldFolderName + '/'))
+						) {
+							note.relativePath = folder.name + note.relativePath.slice(oldFolderName.length);
 						}
 					}
 				}
 
-				// 添加到已处理文件夹列表
 				this.lastSyncedFolders[folder.id].syncTime = Date.now();
 				this.thisTimeSynced.push(this.lastSyncedFolders[folder.id]);
 				continue;
 			}
 
-			// 创建文件夹目录
 			await this.fileManager.createFolder(folder.name, folder.createDate);
 
-			// 添加到已处理文件夹列表
 			this.thisTimeSynced.push({
 				id: folder.id,
 				type: 'folder',
@@ -160,35 +194,59 @@ export default class NoteSyncer {
 		}
 	}
 
-	private async syncNotes() {
+	private async syncNotes(force: boolean): Promise<SyncResult> {
+		const { deleteRemovedNotes, skipEncryptedTrash } = get(settingsStore);
 		let syncedCount = 0;
+		let deletedCount = 0;
+		let skippedEncryptedCount = this.skippedEncryptedNoteIds.size;
+		const handledDeleteIds = new Set<string>();
 
-		// 记录此次同步信息
 		for (const note of this.notes) {
 			try {
-				// 如果笔记未修改则跳过
-				if (note.id in this.lastSyncedNotes && note.modifyDate <= this.lastSyncedNotes[note.id].syncTime) {
-					// 添加到已处理笔记列表
+				const folderName = this.folderDict[note.folderId] || this.folderDict['0'] || this.getDefaultFolderName();
+				const folderPath = folderName;
+				const notePath = path.join(folderPath, `${note.title}.md`);
+
+				// Salta le note non modificate (salvo force-sync o cambio percorso)
+				if (
+					!force &&
+					note.id in this.lastSyncedNotes &&
+					note.modifyDate <= this.lastSyncedNotes[note.id].syncTime &&
+					this.lastSyncedNotes[note.id].relativePath === notePath
+				) {
 					this.thisTimeSynced.push(this.lastSyncedNotes[note.id]);
 					continue;
 				}
 
-				const folderName = this.folderDict[note.folderId];
-				const folderPath = folderName;
+				// Recupera i dettagli della nota PRIMA di rimuovere eventuali copie locali
+				const noteDetails = await this.minoteApi.fetchNoteDetails(note.id);
+				let content: string = noteDetails?.data?.entry?.content ?? '';
 
-				// 删除旧笔记
-				if (note.id in this.lastSyncedNotes) {
-					await this.fileManager.deleteFile(this.lastSyncedNotes[note.id].relativePath);
+				// Controllo anti-cestino cifrato (ARESEx...) sul contenuto completo
+				if (skipEncryptedTrash && this.isEncryptedTrashText(content)) {
+					skippedEncryptedCount++;
+					this.skippedEncryptedNoteIds.add(note.id);
+					if (note.id in this.lastSyncedNotes) {
+						const removedOld = await this.fileManager.deleteFile(this.lastSyncedNotes[note.id].relativePath);
+						if (removedOld) {
+							deletedCount++;
+						}
+						handledDeleteIds.add(note.id);
+					}
+					if (await this.fileManager.exists(notePath)) {
+						const removedPath = await this.fileManager.deleteFile(notePath);
+						if (removedPath) {
+							deletedCount++;
+						}
+					}
+					continue;
 				}
 
-				// 获取笔记内容
-				const noteDetails = await this.minoteApi.fetchNoteDetails(note.id);
-
-				// 处理图片
+				// Gestione immagini
 				const imgDict: Record<string, string> = {};
 				const downloadPromises: Promise<void>[] = [];
 
-				if (noteDetails.data.entry.setting?.data) {
+				if (noteDetails?.data?.entry?.setting?.data) {
 					const images: ImageInfo[] = [];
 					for (const img of noteDetails.data.entry.setting.data) {
 						const fileId = img.fileId;
@@ -197,53 +255,49 @@ export default class NoteSyncer {
 						imgDict[fileId] = fileType;
 					}
 
-					// 创建图片目录
 					const imgDir = path.join(folderPath, 'img');
 					await this.fileManager.createFolder(imgDir, Date.now());
 
-					// 并行下载图片
 					for (const img of images) {
 						const imgPath = path.join(imgDir, `${img.fileId}.${img.fileType}`);
 						downloadPromises.push(this.downloadImage(img.fileId, imgPath));
 					}
 				}
 
-				// 等待所有图片下载完成
 				await Promise.all(downloadPromises);
 
-				// 转换内容
-				let content = noteDetails.data.entry.content;
-
-				// 规则1: 移除<text>标签
+				// Regola 1: rimuove tag <text>
 				content = content.replace(/<text[^>]*>(.*?)<\/text>/g, '$1');
 
-				// 规则2: 转换background标签
+				// Regola 2: converte tag background
 				content = content.replace(
 					/<background color="#([^"]*)">(.*?)<\/background>/g,
 					'<span style="background-color: #$1">$2</span>'
 				);
 
-				// 规则3: 转换图片行 (☺格式)
-				content = content.replace(/☺\s+([^<]+)(<0\/><\/>)?/gm, (match: any, fileId: any) => {
+				// Regola 3: converte immagini (formato ☺)
+				content = content.replace(/☺\s+([^<]+)(<0\/><\/>)?/gm, (match: string, fileId: string) => {
 					return fileId in imgDict ? `![](img/${fileId}.${imgDict[fileId]})` : match;
 				});
 
-				// 规则4: 转换图片行 (<img>格式)
+				// Regola 4: converte immagini (formato <img>)
 				content = content.replace(
-					/<img fileid="([^"]+)" imgshow="0" imgdes="" \/>/g, (match: any, fileId: any) => {
+					/<img fileid="([^"]+)" imgshow="0" imgdes="" \/>/g, (match: string, fileId: string) => {
 						return fileId in imgDict ? `![](img/${fileId}.${imgDict[fileId]})` : match;
 					}
 				);
 
-				// 规则5: 移除<new-format/>标签
+				// Regola 5: rimuove tag <new-format/>
 				content = content.replace(/<new-format\/>/g, '');
 
-				// 保存转换后的内容
-				const notePath = path.join(folderPath, `${note.title}.md`);
+				// Rimuove il vecchio file se titolo o cartella sono cambiati
+				if (note.id in this.lastSyncedNotes && this.lastSyncedNotes[note.id].relativePath !== notePath) {
+					await this.fileManager.deleteFile(this.lastSyncedNotes[note.id].relativePath);
+				}
+
 				await this.fileManager.saveFile(notePath, content, note.createDate, note.modifyDate);
 
 				syncedCount++;
-				// 添加到已处理笔记列表
 				this.thisTimeSynced.push({
 					id: note.id,
 					type: 'note',
@@ -252,12 +306,37 @@ export default class NoteSyncer {
 					syncTime: note.modifyDate
 				});
 			} catch (err) {
-				console.error('[minote plugin] sync MI note error: ', note, err);
+				console.error('[minote plugin] errore sincronizzazione nota:', note, err);
+				if (note.id in this.lastSyncedNotes) {
+					this.thisTimeSynced.push(this.lastSyncedNotes[note.id]);
+				}
 				continue;
 			}
 		}
 
-		return syncedCount
+		// Eliminazione dal Vault delle note rimosse dal cloud o filtrate come cestino cifrato
+		const activeNoteIds = new Set(this.notes.map((n) => n.id));
+		for (const noteId of Object.keys(this.lastSyncedNotes)) {
+			if (handledDeleteIds.has(noteId)) {
+				continue;
+			}
+			const prevInfo = this.lastSyncedNotes[noteId];
+			const isSkippedEncrypted = this.skippedEncryptedNoteIds.has(noteId);
+			const isRemovedFromCloud = !activeNoteIds.has(noteId);
+
+			if ((isSkippedEncrypted && skipEncryptedTrash) || (isRemovedFromCloud && deleteRemovedNotes)) {
+				try {
+					const removed = await this.fileManager.deleteFile(prevInfo.relativePath);
+					if (removed) {
+						deletedCount++;
+					}
+				} catch (err) {
+					console.error('[minote plugin] errore eliminazione file rimosso:', prevInfo, err);
+				}
+			}
+		}
+
+		return { syncedCount, deletedCount, skippedEncryptedCount };
 	}
 
 	private async downloadImage(fileId: string, imgPath: string) {

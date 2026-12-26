@@ -29,3 +29,9 @@ export interface SyncInfo {
 	relativePath: string;
 	syncTime: number;
 }
+
+export interface SyncResult {
+	syncedCount: number;
+	deletedCount: number;
+	skippedEncryptedCount: number;
+}

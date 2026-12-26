@@ -18,8 +18,6 @@ export default class FileManager {
 	constructor(vault: Vault, metadataCache: MetadataCache) {
 		this.vault = vault;
 		this.metadataCache = metadataCache;
-		// 创建默认文件夹（如果不存在）
-		this.createFolder("", Date.now());
 	}
 
 	async exists(filePath: string) {
@@ -38,7 +36,13 @@ export default class FileManager {
 		const fullPath = normalizePath(path.join(get(settingsStore).noteLocation, folderPath));
 		await this.vault.createFolder(fullPath);
 		const absolutePath = (this.vault.adapter as any).getFullPath(fullPath);
-		fs.utimesSync(absolutePath, createDate / 1000, createDate / 1000);
+		if (createDate > 0) {
+			try {
+				fs.utimesSync(absolutePath, createDate / 1000, createDate / 1000);
+			} catch (err) {
+				console.warn('[minote plugin] failed to set folder times:', fullPath, err);
+			}
+		}
 	}
 
 	async renameFolder(oldPath: string, newPath: string) {
@@ -46,19 +50,23 @@ export default class FileManager {
 			return;
 		}
 
-		if (await !this.exists(oldPath) || await this.exists(newPath)) {
+		if (!(await this.exists(oldPath)) || await this.exists(newPath)) {
 			return;
 		}
 
-		this.vault.adapter.rename(normalizePath(path.join(get(settingsStore).noteLocation, oldPath)), normalizePath(path.join(get(settingsStore).noteLocation, newPath)));
+		await this.vault.adapter.rename(
+			normalizePath(path.join(get(settingsStore).noteLocation, oldPath)),
+			normalizePath(path.join(get(settingsStore).noteLocation, newPath))
+		);
 	}
 
-	async deleteFile(filePath: string) {
-		if (!filePath || !await this.exists(filePath)) {
-			return;
+	async deleteFile(filePath: string): Promise<boolean> {
+		if (!filePath || !(await this.exists(filePath))) {
+			return false;
 		}
 
-		this.vault.adapter.remove(normalizePath(path.join(get(settingsStore).noteLocation, filePath)));
+		await this.vault.adapter.remove(normalizePath(path.join(get(settingsStore).noteLocation, filePath)));
+		return true;
 	}
 
 	async saveFile(filePath: string, content: string, createDate: number, modifyDate: number) {
@@ -69,7 +77,13 @@ export default class FileManager {
 		const fullPath = normalizePath(path.join(get(settingsStore).noteLocation, filePath));
 		await this.vault.adapter.write(fullPath, content);
 		const absolutePath = (this.vault.adapter as any).getFullPath(fullPath);
-		fs.utimesSync(absolutePath, createDate / 1000, modifyDate / 1000);
+		if (createDate > 0 && modifyDate > 0) {
+			try {
+				fs.utimesSync(absolutePath, createDate / 1000, modifyDate / 1000);
+			} catch (err) {
+				console.warn('[minote plugin] failed to set file times:', fullPath, err);
+			}
+		}
 	}
 
 	async saveBinaryFile(filePath: string, binary: ArrayBuffer) {
@@ -77,6 +91,6 @@ export default class FileManager {
 			return;
 		}
 
-		this.vault.adapter.writeBinary(normalizePath(path.join(get(settingsStore).noteLocation, filePath)), binary);
+		await this.vault.adapter.writeBinary(normalizePath(path.join(get(settingsStore).noteLocation, filePath)), binary);
 	}
 }
