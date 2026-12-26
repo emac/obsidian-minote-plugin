@@ -7,6 +7,7 @@ const { remote } = require('electron');
 import type { BrowserWindow } from 'electron';
 import { get } from 'svelte/store';
 
+import { t } from '../i18n';
 import { settingsStore } from '../settings';
 import type { MinoteSettingTab } from '../settingTab';
 import { installPopupHandler } from './windowPopupHandler';
@@ -31,7 +32,7 @@ export default class MinoteLogoutModel {
 			}
 		});
 		this.modal.once('ready-to-show', () => {
-			this.modal.setTitle('注销小米云服务，点击头像选择【退出】');
+			this.modal.setTitle(t('modalLogoutTitle'));
 			this.modal.show();
 		});
 
@@ -39,13 +40,24 @@ export default class MinoteLogoutModel {
 
 		const session = this.modal.webContents.session;
 		const filter = {
-			urls: [`${LOGOUT_ORIGIN}/logout*`]
+			urls: [
+				`${LOGOUT_ORIGIN}/logout*`,
+				'https://*.account.xiaomi.com/logout*'
+			]
 		};
 		session.webRequest.onCompleted(filter, (details) => {
 			if (details.statusCode === 200 && !this.modal.isDestroyed()) {
 				settingsStore.actions.clearCookie();
 				settingTab.display();
 				this.modal.close();
+			}
+		});
+
+		this.modal.once('closed', () => {
+			try {
+				session.webRequest.onCompleted(null);
+			} catch {
+				// Sessione già chiusa
 			}
 		});
 	}

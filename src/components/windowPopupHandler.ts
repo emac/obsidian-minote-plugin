@@ -18,9 +18,21 @@ function keepLinksInside(
 ): void {
 	const isAllowedUrl = (url: string): boolean => {
 		try {
-			const { protocol, origin, username, password } = new URL(url);
-			return protocol === 'https:' &&
-				!username && !password && allowedOrigins.includes(origin);
+			const { protocol, origin, hostname, username, password } = new URL(url);
+			if (protocol !== 'https:' || username || password) {
+				return false;
+			}
+			if (allowedOrigins.includes(origin)) {
+				return true;
+			}
+			return (
+				hostname === 'i.mi.com' ||
+				hostname.endsWith('.i.mi.com') ||
+				hostname === 'xiaomi.com' ||
+				hostname.endsWith('.xiaomi.com') ||
+				hostname === 'mi.com' ||
+				hostname.endsWith('.mi.com')
+			);
 		} catch {
 			return false;
 		}
